@@ -1,0 +1,1074 @@
+
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>3D 픽셀 농구 3대3</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#101827;color:white;font-family:Arial,'Malgun Gothic',sans-serif;overflow:hidden}
+#game{width:100vw;height:100vh;display:block}
+#hud{position:fixed;top:14px;left:50%;transform:translateX(-50%);display:flex;gap:16px;align-items:center;background:#111d;padding:10px 18px;border:1px solid #ffffff33;border-radius:12px;font-weight:bold;z-index:2;white-space:nowrap}
+#help{position:fixed;bottom:12px;left:50%;transform:translateX(-50%);background:#111d;padding:9px 15px;border-radius:10px;font-size:13px;white-space:nowrap}
+#message{position:fixed;top:76px;left:50%;transform:translateX(-50%);font-size:24px;font-weight:bold;text-shadow:0 2px 4px black;pointer-events:none;text-align:center}
+#start{position:fixed;inset:0;display:grid;place-items:center;background:#07101dcc;z-index:5}
+.panel{background:#17243a;padding:28px 34px;border:1px solid #ffffff33;border-radius:16px;text-align:center;max-width:520px}
+button{background:#ffb22e;color:#172033;border:0;padding:12px 25px;border-radius:9px;font-size:17px;font-weight:bold;cursor:pointer}
+.small{color:#c7d3e8;font-size:13px;line-height:1.6}
+#shotGauge{display:none;position:fixed;bottom:65px;left:50%;transform:translateX(-50%);width:280px;text-align:center;z-index:3}
+#gaugeTitle{font-weight:bold;margin-bottom:7px;text-shadow:0 2px 4px black}
+#gaugeBar{position:relative;height:20px;background:#d71920;border:2px solid white;border-radius:5px;overflow:hidden}
+#gaugeGreen{position:absolute;height:100%;background:#20e85b}
+#gaugePower{position:absolute;left:0;top:0;height:100%;width:0%;background:#ffcf33;opacity:.85}
+</style>
+</head>
+<body>
+
+<canvas id="game"></canvas>
+
+<div id="hud">
+<span>🔵 BLUE <b id="blueScore">0</b></span>
+<span id="period">1쿼터</span>
+<span id="clock">02:00</span>
+<span>🔴 RED <b id="redScore">0</b></span>
+<span>공격시간 <b id="shotClock">24</b></span>
+</div>
+
+<div id="message">3대3 픽셀 농구</div>
+
+<div id="shotGauge">
+<div id="gaugeTitle">SHOT POWER</div>
+<div id="gaugeBar">
+<div id="gaugeGreen"></div>
+<div id="gaugePower"></div>
+</div>
+</div>
+
+<div id="help">이동: 방향키 / 슛: D 누르고 떼기 / 패스: S / 스틸: Space / 블락: A / 선수교체: Tab</div>
+
+<div id="start">
+<div class="panel">
+<h1>🏀 3D 픽셀 농구</h1>
+<p>3대3 픽셀 농구 게임</p>
+<p class="small">
+파란 팀은 위쪽 골대, 빨간 팀은 아래쪽 골대에 공격합니다.<br>
+득점 후에는 상대 팀이 베이스라인 밖에서 인바운드합니다.
+</p>
+<button id="play">게임 시작</button>
+</div>
+</div>
+
+<script type="module">
+import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
+
+/* 기본 설정 */
+const canvas=document.querySelector('#game');
+const renderer=new THREE.WebGLRenderer({canvas,antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.setSize(innerWidth,innerHeight);
+renderer.shadowMap.enabled=true;
+renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+
+const scene=new THREE.Scene();
+scene.background=new THREE.Color(0x152238);
+scene.fog=new THREE.Fog(0x152238,38,75);
+
+const camera=new THREE.PerspectiveCamera(42,innerWidth/innerHeight,.1,100);
+camera.position.set(0,25,32);
+camera.lookAt(0,0,0);
+
+scene.add(new THREE.HemisphereLight(0xffffff,0x516078,2));
+const sun=new THREE.DirectionalLight(0xffffff,2.1);
+sun.position.set(-8,22,10);
+sun.castShadow=true;
+sun.shadow.mapSize.set(2048,2048);
+scene.add(sun);
+
+const mat=(c,r=.8)=>new THREE.MeshStandardMaterial({color:c,roughness:r});
+
+/* 코트 */
+const floor=new THREE.Mesh(new THREE.BoxGeometry(16,.35,28),mat(0xc98245));
+floor.position.y=-.2;
+floor.receiveShadow=true;
+floor.castShadow=true;
+scene.add(floor);
+
+const courtTop=new THREE.Mesh(new THREE.PlaneGeometry(15.6,27.6),mat(0xd99a5d));
+courtTop.rotation.x=-Math.PI/2;
+courtTop.position.y=0;
+courtTop.receiveShadow=true;
+scene.add(courtTop);
+
+const lineMat=new THREE.MeshBasicMaterial({color:0xffefd7});
+
+function line(x1,z1,x2,z2,w=.075){
+ const dx=x2-x1,dz=z2-z1,len=Math.hypot(dx,dz);
+ const m=new THREE.Mesh(new THREE.BoxGeometry(w,.025,len),lineMat);
+ m.position.set((x1+x2)/2,.025,(z1+z2)/2);
+ m.rotation.y=Math.atan2(dx,dz);
+ scene.add(m);
+}
+
+line(-7.5,-13.5,7.5,-13.5);
+line(-7.5,13.5,7.5,13.5);
+line(-7.5,-13.5,-7.5,13.5);
+line(7.5,-13.5,7.5,13.5);
+line(-7.5,0,7.5,0);
+
+const center=new THREE.Mesh(
+ new THREE.RingGeometry(2,2.08,64),
+ new THREE.MeshBasicMaterial({color:0xffefd7,side:THREE.DoubleSide})
+);
+center.rotation.x=-Math.PI/2;
+center.position.y=.04;
+scene.add(center);
+
+function arc(cx,cz,r,start,end){
+ const pts=[];
+ for(let i=0;i<=70;i++){
+  const a=start+(end-start)*i/70;
+  pts.push(new THREE.Vector3(cx+Math.cos(a)*r,.04,cz+Math.sin(a)*r));
+ }
+ scene.add(new THREE.Line(
+  new THREE.BufferGeometry().setFromPoints(pts),
+  new THREE.LineBasicMaterial({color:0xffefd7})
+ ));
+}
+
+for(const s of [-1,1]){
+ const z=s*10.9;
+ line(-2.5,z-s*1.5,2.5,z-s*1.5);
+ line(-2.5,z-s*1.5,-2.5,z+s*1.5);
+ line(2.5,z-s*1.5,2.5,z+s*1.5);
+ arc(0,z,6.1,s===1?0:Math.PI,s===1?Math.PI:Math.PI*2);
+}
+
+/* 골대 */
+function makeHoop(z){
+ const pole=new THREE.Mesh(new THREE.CylinderGeometry(.12,.16,3.4,12),mat(0x555d68));
+ pole.position.set(0,1.7,z+Math.sign(z)*1.15);
+ scene.add(pole);
+
+ const board=new THREE.Mesh(new THREE.BoxGeometry(2.2,1.25,.12),mat(0xe8edf4));
+ board.position.set(0,3.25,z);
+ scene.add(board);
+
+ const rim=new THREE.Mesh(new THREE.TorusGeometry(.48,.055,10,32),mat(0xff572d));
+ rim.rotation.x=Math.PI/2;
+ rim.position.set(0,2.85,z-Math.sign(z)*.55);
+ scene.add(rim);
+
+ const net=new THREE.Mesh(
+  new THREE.CylinderGeometry(.4,.26,.55,16,1,true),
+  new THREE.MeshBasicMaterial({color:0xffffff,wireframe:true,transparent:true,opacity:.5})
+ );
+ net.position.set(0,2.55,z-Math.sign(z)*.55);
+ scene.add(net);
+}
+makeHoop(-12.7);
+makeHoop(12.7);
+
+/* 선수 이미지 */
+const loader=new THREE.TextureLoader();
+const cache={};
+
+async function texture(team,anim){
+ const key=team+'/'+anim;
+ if(cache[key])return cache[key];
+
+ const t=await loader.loadAsync('assets/'+team+'/'+anim+'.png');
+ t.magFilter=THREE.NearestFilter;
+ t.minFilter=THREE.NearestFilter;
+ t.colorSpace=THREE.SRGBColorSpace;
+ t.wrapS=THREE.ClampToEdgeWrapping;
+ t.wrapT=THREE.ClampToEdgeWrapping;
+ cache[key]=t;
+ return t;
+}
+
+const frameCounts={
+ idle:2,run:6,run_dribble:6,dribble:6,
+ jumpshot:9,pass:3,defense:2
+};
+
+class Player{
+ constructor(team,x,z,index=0){
+  this.team=team;
+  this.x=x;this.z=z;
+  this.index=index;
+  this.vx=0;this.vz=0;
+  this.anim='idle';this.frame=0;this.animTime=0;
+  this.action=0;this.stealCd=0;
+
+  this.group=new THREE.Group();
+  scene.add(this.group);
+
+  this.shadow=new THREE.Mesh(
+   new THREE.CircleGeometry(.48,20),
+   new THREE.MeshBasicMaterial({color:0x000000,transparent:true,opacity:.25})
+  );
+  this.shadow.rotation.x=-Math.PI/2;
+  this.shadow.position.y=.04;
+  this.group.add(this.shadow);
+
+  this.spriteMat=new THREE.MeshBasicMaterial({
+   transparent:true,alphaTest:.03,side:THREE.DoubleSide
+  });
+  this.sprite=new THREE.Mesh(new THREE.PlaneGeometry(1.65,2.85),this.spriteMat);
+  this.sprite.position.y=1.45;
+  this.group.add(this.sprite);
+
+  this.setAnim('idle');
+ }
+
+ async setAnim(a){
+  if(this.anim===a&&this.spriteMat.map)return;
+  this.anim=a;
+  try{
+   const t=await texture(this.team,a);
+   if(this.anim!==a)return;
+   this.spriteMat.map=t;
+   this.spriteMat.needsUpdate=true;
+   this.frame=0;this.animTime=0;
+   this.updateFrame();
+  }catch(e){
+   console.error('이미지 로딩 실패:',this.team,a,e);
+  }
+ }
+
+ updateFrame(){
+  const n=frameCounts[this.anim]||2;
+  if(this.spriteMat.map){
+   this.spriteMat.map.repeat.set(1/n,1);
+   this.spriteMat.map.offset.set(this.frame/n,0);
+  }
+ }
+
+ update(dt){
+  this.action=Math.max(0,this.action-dt);
+  this.stealCd=Math.max(0,this.stealCd-dt);
+  this.animTime+=dt;
+
+  const fps={
+   idle:3,run:12,run_dribble:12,dribble:10,
+   jumpshot:12,pass:10,defense:4
+  }[this.anim]||8;
+
+  if(this.animTime>1/fps){
+   this.animTime=0;
+   this.frame=(this.frame+1)%frameCounts[this.anim];
+   this.updateFrame();
+  }
+
+  this.group.position.set(this.x,0,this.z);
+  const moving=Math.hypot(this.vx,this.vz)>.15;
+
+  if(this.action>0){
+   this.sprite.position.y=this.anim==='jumpshot'
+    ?1.45+Math.sin((1-this.action)*Math.PI)*.65:1.45;
+  }else{
+   this.sprite.position.y=1.45;
+   const next=moving
+    ?(this.team==='blue'&&ball.owner===this?'run_dribble':'run')
+    :(this.team==='blue'&&ball.owner===this?'dribble':'idle');
+   if(this.anim!==next)this.setAnim(next);
+  }
+ }
+}
+
+/* 선수 */
+const blue=[
+ new Player('blue',-3,7,0),
+ new Player('blue',0,8,1),
+ new Player('blue',3,7,2)
+];
+
+const red=[
+ new Player('red',-3,-6,0),
+ new Player('red',0,-7,1),
+ new Player('red',3,-6,2)
+];
+
+const all=[...blue,...red];
+let active=blue[0];
+
+/* 공 */
+const ballMesh=new THREE.Mesh(
+ new THREE.SphereGeometry(.25,20,16),
+ mat(0xe97822,.55)
+);
+ballMesh.castShadow=true;
+scene.add(ballMesh);
+
+const seam=new THREE.Mesh(
+ new THREE.TorusGeometry(.252,.012,6,24),
+ new THREE.MeshBasicMaterial({color:0x2b1b12})
+);
+ballMesh.add(seam);
+seam.rotation.x=Math.PI/2;
+
+const ball={
+ owner:blue[0],
+ pos:new THREE.Vector3(),
+ vel:new THREE.Vector3(),
+ flight:0,
+ target:null,
+ _shot:false,
+ _scored:false,
+ _shotTeam:null,
+ rebound:false,
+ lastTouchTeam:'blue',
+ inboundFlight:false
+};
+
+/* 경기 상태 */
+let scoreB=0,scoreR=0,quarter=1,gameTime=120,shotTime=24;
+let started=false,keys={};
+let shotCharging=false,shotPower=0,shotDistance=0;
+let inboundTeam=null,inboundTimer=0;
+
+/* 공 소유권 */
+function setOwner(p){
+ ball.owner=p;
+ ball.flight=0;
+ ball.target=null;
+ ball.vel.set(0,0,0);
+ ball._shot=false;
+ ball._scored=false;
+ ball.rebound=false;
+ ball.inboundFlight=false;
+
+ if(p){
+  ball.lastTouchTeam=p.team;
+  if(p.team==='blue')active=p;
+ }
+}
+
+/* 메시지 */
+function show(t){
+ const el=document.querySelector('#message');
+ el.textContent=t;
+ clearTimeout(show.timer);
+ show.timer=setTimeout(()=>el.textContent='',1200);
+}
+
+/* 인바운드 시작 */
+function startInbound(team){
+ inboundTeam=team;
+ inboundTimer=team==='red'?.9:0;
+
+ ball.owner=null;
+ ball.target=null;
+ ball.flight=0;
+ ball._shot=false;
+ ball._scored=false;
+ ball.rebound=false;
+ ball.inboundFlight=false;
+ ball.vel.set(0,0,0);
+
+ if(team==='blue'){
+  active=blue[0];
+  active.x=0;
+  active.z=13.8;
+  active.vx=active.vz=0;
+
+  blue[1].x=-3;blue[1].z=9;
+  blue[2].x=3;blue[2].z=9;
+
+  ball.pos.set(0,.65,13.8);
+  show('BLUE 인바운드! S를 눌러 패스');
+ }else{
+  red[0].x=0;red[0].z=-13.8;
+  red[1].x=-3;red[1].z=-9;
+  red[2].x=3;red[2].z=-9;
+
+  ball.pos.set(0,.65,-13.8);
+  show('RED 인바운드');
+ }
+
+ ballMesh.position.copy(ball.pos);
+ shotTime=24;
+}
+
+/* 아웃오브바운즈 판정 */
+function checkOutOfBounds(){
+
+ if(inboundTeam||ball.owner)return false;
+
+ const outsideSide=Math.abs(ball.pos.x)>7.7;
+ const outsideBaseline=Math.abs(ball.pos.z)>13.7;
+
+ // 인바운드 패스는 베이스라인 바깥에서 시작하므로
+ // 코트 안으로 들어올 때까지 베이스라인 판정을 잠시 제외한다.
+ if(ball.inboundFlight){
+
+  if(outsideSide){
+   // 사이드라인을 벗어나는 것은 인바운드 패스 중에도 아웃이다.
+  }else if(Math.abs(ball.pos.z)>13.5){
+   return false;
+  }else{
+   ball.inboundFlight=false;
+  }
+ }
+
+ if(!outsideSide&&!outsideBaseline)return false;
+
+ const lastTeam=ball.lastTouchTeam;
+ const nextTeam=lastTeam==='blue'?'red':'blue';
+
+ ball.owner=null;
+ ball.target=null;
+ ball.flight=0;
+ ball._shot=false;
+ ball._scored=false;
+ ball.rebound=false;
+ ball.inboundFlight=false;
+ ball.vel.set(0,0,0);
+
+ startInbound(nextTeam);
+ show(nextTeam.toUpperCase()+' BALL! OUT OF BOUNDS');
+
+ return true;
+}
+
+/* 인바운드 패스 */
+function inboundPass(){
+ if(!inboundTeam)return;
+
+ if(inboundTeam==='blue'){
+  const passer=active;
+  const receiver=blue[1];
+
+  passer.setAnim('pass');
+  passer.action=.35;
+
+  ball.owner=null;
+  ball.target=receiver;
+  ball.flight=.45;
+  ball.rebound=false;
+  ball.inboundFlight=true;
+  ball.lastTouchTeam='blue';
+  ball.pos.set(passer.x,1.7,passer.z);
+  ball.vel.set(
+   (receiver.x-passer.x)/.45,
+   1.3,
+   (receiver.z-passer.z)/.45
+  );
+
+  inboundTeam=null;
+  show('INBOUND PASS!');
+ }else{
+  redInboundPass();
+ }
+}
+
+function redInboundPass(){
+ const passer=red[0];
+ const receiver=red[1];
+
+ ball.owner=null;
+ ball.target=receiver;
+ ball.flight=.45;
+ ball.rebound=false;
+ ball.inboundFlight=true;
+ ball.lastTouchTeam='red';
+ ball.pos.set(passer.x,1.7,passer.z);
+ ball.vel.set(
+  (receiver.x-passer.x)/.45,
+  1.3,
+  (receiver.z-passer.z)/.45
+ );
+
+ inboundTeam=null;
+}
+
+/* 일반 패스 */
+function passBall(){
+ if(inboundTeam==='blue'){
+  inboundPass();
+  return;
+ }
+
+ if(!ball.owner||ball.owner.team!=='blue'||ball.flight>0)return;
+
+ const passer=ball.owner;
+ active=passer;
+
+ const mates=blue.filter(p=>p!==passer);
+ mates.sort((a,b)=>
+  Math.hypot(a.x-passer.x,a.z-passer.z)-
+  Math.hypot(b.x-passer.x,b.z-passer.z)
+ );
+
+ const receiver=mates[0];
+
+ passer.setAnim('pass');
+ passer.action=.35;
+
+ ball.owner=null;
+ ball.target=receiver;
+ ball.flight=.38;
+ ball.rebound=false;
+ ball.inboundFlight=false;
+ ball.lastTouchTeam='blue';
+ ball.pos.set(passer.x,1.7,passer.z);
+ ball.vel.set(
+  (receiver.x-passer.x)/.38,
+  1.2,
+  (receiver.z-passer.z)/.38
+ );
+
+ shotTime=24;
+ show('PASS!');
+}
+
+/* 파란 팀 슛 */
+function shoot(){
+ if(ball.owner!==active||active.team!=='blue'||ball.flight>0)return;
+
+ active.setAnim('jumpshot');
+ active.action=.85;
+
+ ball.owner=null;
+ ball.flight=1.05;
+ ball.rebound=false;
+ ball.inboundFlight=false;
+ ball.lastTouchTeam='blue';
+
+ const target=new THREE.Vector3(0,2.9,-12.1);
+
+ ball.pos.set(active.x,2.1,active.z);
+
+ const power=shotPower/100;
+ const accuracy=Math.max(.45,1-Math.abs(power-.65)*1.3);
+
+ ball.vel.set(
+  (target.x-active.x)/1.05,
+  3.5+accuracy*1.5,
+  (target.z-active.z)/1.05
+ );
+
+ ball._shot=true;
+ ball._scored=false;
+ ball._shotTeam='blue';
+ ball.target=null;
+ show('SHOOT!');
+}
+
+/* 빨간 팀 슛 */
+function redShoot(p){
+ ball.owner=null;
+ ball.flight=1.05;
+ ball.rebound=false;
+ ball.inboundFlight=false;
+ ball.lastTouchTeam='red';
+ ball.pos.set(p.x,2.1,p.z);
+
+ const target=new THREE.Vector3(0,2.9,12.1);
+
+ ball.vel.set(
+  (target.x-p.x)/1.05,
+  5,
+  (target.z-p.z)/1.05
+ );
+
+ ball._shot=true;
+ ball._scored=false;
+ ball._shotTeam='red';
+ ball.target=null;
+
+ p.setAnim('jumpshot');
+ p.action=.85;
+ show('RED SHOOT!');
+}
+
+/* 스틸 */
+function steal(){
+ if(active.team!=='blue'||(ball.owner&&ball.owner.team==='blue'))return;
+
+ const enemy=red.find(p=>
+  Math.hypot(p.x-active.x,p.z-active.z)<1.7
+ );
+
+ if(enemy&&active.stealCd<=0){
+  active.setAnim('defense');
+  active.action=.5;
+  active.stealCd=1.1;
+
+  if(Math.random()<.42){
+   setOwner(active);
+   show('STEAL!');
+  }else show('STEAL MISS');
+ }
+}
+
+/* 블락 */
+function block(){
+ if(active.team!=='blue')return;
+
+ active.setAnim('defense');
+ active.action=.5;
+
+ const enemy=red.find(p=>
+  Math.hypot(p.x-active.x,p.z-active.z)<2
+ );
+
+ if(enemy&&ball.flight>0){
+  ball.vel.y+=2.3;
+  ball.lastTouchTeam='blue';
+  show('BLOCK!');
+ }
+}
+
+/* 선수 교체 */
+function switchPlayer(){
+ if(ball.owner&&ball.owner.team==='blue'){
+  active=ball.owner;
+  return;
+ }
+
+ if(inboundTeam==='blue'){
+  active=blue[0];
+  return;
+ }
+
+ active=blue[(blue.indexOf(active)+1)%3];
+ show('PLAYER '+(blue.indexOf(active)+1));
+}
+
+/* 이동 */
+function clamp(p){
+ p.x=THREE.MathUtils.clamp(p.x,-7,7);
+ p.z=THREE.MathUtils.clamp(p.z,-13,13);
+}
+
+function movePlayer(p,dx,dz,dt){
+ p.vx=dx*5.5;
+ p.vz=dz*5.5;
+ p.x+=p.vx*dt;
+ p.z+=p.vz*dt;
+ clamp(p);
+}
+
+/* 빨간 팀 맨투맨 수비 및 공격 */
+function aiUpdate(dt){
+ for(const p of red){
+  let tx,tz;
+
+  if(ball.rebound){
+   tx=ball.pos.x;
+   tz=ball.pos.z;
+  }else if(ball.owner===p){
+   tx=0;
+   tz=9.5;
+  }else if(inboundTeam==='red'){
+   tx=0;
+   tz=-13.8;
+  }else{
+   const target=blue[p.index];
+   tx=target.x;
+   tz=target.z;
+  }
+
+  const dx=tx-p.x,dz=tz-p.z,d=Math.hypot(dx,dz);
+
+  if(d>.65){
+   const speed=ball.rebound?4.8:3.2;
+   p.vx=dx/d*speed;
+   p.vz=dz/d*speed;
+   p.x+=p.vx*dt;
+   p.z+=p.vz*dt;
+   clamp(p);
+  }else{
+   p.vx=0;p.vz=0;
+  }
+ }
+
+ if(ball.owner&&ball.owner.team==='red'){
+  const p=ball.owner;
+  const distance=Math.hypot(p.x,p.z-12.1);
+
+  if(distance<5&&Math.random()<dt*.65){
+   redShoot(p);
+  }
+ }
+}
+
+/* 공 업데이트 */
+function updateBall(dt){
+
+ // 공 소유 중
+ if(ball.owner){
+  ball.pos.set(ball.owner.x,.65,ball.owner.z);
+  ballMesh.position.copy(ball.pos);
+  return;
+ }
+
+ /* 리바운드 공 물리 */
+ if(ball.rebound){
+
+  ball.vel.y-=9.8*dt;
+  ball.pos.addScaledVector(ball.vel,dt);
+
+  // 리바운드 중 코트 밖으로 나갔는지 확인
+  if(checkOutOfBounds())return;
+
+  // 바닥 충돌 및 바운스
+  if(ball.pos.y<=.25){
+   ball.pos.y=.25;
+
+   if(Math.abs(ball.vel.y)>1.1){
+    ball.vel.y=Math.abs(ball.vel.y)*.55;
+   }else{
+    ball.vel.y=0;
+   }
+
+   ball.vel.x*=.82;
+   ball.vel.z*=.82;
+  }
+
+  // 바닥에서 굴러갈 때 감속
+  if(ball.pos.y<=.26){
+   ball.vel.x*=Math.pow(.96,dt*60);
+   ball.vel.z*=Math.pow(.96,dt*60);
+  }
+
+  // 공 회전
+  ballMesh.rotation.x+=dt*8;
+  ballMesh.rotation.z+=dt*6;
+  ballMesh.position.copy(ball.pos);
+
+  // 가장 가까운 선수가 공을 잡음
+  if(ball.pos.y<1.5){
+
+   let closest=null;
+   let closestDistance=1.15;
+
+   for(const p of all){
+    const d=Math.hypot(
+     p.x-ball.pos.x,
+     p.z-ball.pos.z
+    );
+
+    if(d<closestDistance){
+     closestDistance=d;
+     closest=p;
+    }
+   }
+
+   if(closest){
+    setOwner(closest);
+    show(
+     closest.team==='blue'
+      ?'BLUE REBOUND!'
+      :'RED REBOUND!'
+    );
+    return;
+   }
+  }
+
+  return;
+ }
+
+ /* 공 비행 */
+ if(ball.flight>0){
+
+  ball.flight-=dt;
+  ball.pos.addScaledVector(ball.vel,dt);
+  ball.vel.y-=9.8*dt;
+
+  ballMesh.position.copy(ball.pos);
+  ballMesh.rotation.x+=dt*7;
+  ballMesh.rotation.z+=dt*5;
+
+  // 득점 판정
+  if(ball._shot&&!ball._scored){
+
+   const hoopZ=ball._shotTeam==='blue'?-12.1:12.1;
+
+   if(
+    ball.pos.y<3.2&&
+    ball.pos.y>2.4&&
+    Math.abs(ball.pos.z-hoopZ)<.55&&
+    Math.abs(ball.pos.x)<.55
+   ){
+    ball._scored=true;
+
+    if(ball._shotTeam==='blue'){
+     scoreB+=2;
+     document.querySelector('#blueScore').textContent=scoreB;
+     show('BLUE SCORE! +2');
+    }else{
+     scoreR+=2;
+     document.querySelector('#redScore').textContent=scoreR;
+     show('RED SCORE! +2');
+    }
+   }
+  }
+
+  // 득점하지 않은 공의 아웃 판정
+  // 득점한 공은 득점 처리가 끝난 뒤 인바운드로 넘어간다.
+  if(!ball._scored&&checkOutOfBounds())return;
+
+  // 비행 종료
+  if(ball.flight<=0){
+
+   // 패스 도착
+   if(ball.target){
+    const receiver=ball.target;
+    ball.target=null;
+    setOwner(receiver);
+    return;
+   }
+
+   // 슛 종료
+   if(ball._shot){
+
+    const scoringTeam=ball._shotTeam;
+    const scored=ball._scored;
+
+    ball._shot=false;
+
+    if(scored){
+
+     startInbound(
+      scoringTeam==='blue'?'red':'blue'
+     );
+
+    }else{
+
+     // 리바운드 시작
+     ball.rebound=true;
+     ball.target=null;
+
+     // 바닥 아래로 내려갔으면 바닥에 놓기
+     if(ball.pos.y<.25){
+      ball.pos.y=.25;
+     }
+
+     // 공이 바닥에 닿은 경우 위쪽으로 튀기
+     if(ball.pos.y<=.26){
+      ball.vel.y=Math.max(
+       2.5,
+       Math.abs(ball.vel.y)*.55
+      );
+     }
+
+     show('REBOUND!');
+    }
+
+   }else{
+    setOwner(blue[0]);
+   }
+  }
+ }
+}
+
+/* HUD */
+function updateHUD(){
+ document.querySelector('#clock').textContent=
+  `${String(Math.floor(gameTime/60)).padStart(2,'0')}:${String(Math.floor(gameTime%60)).padStart(2,'0')}`;
+
+ document.querySelector('#shotClock').textContent=Math.ceil(shotTime);
+ document.querySelector('#period').textContent=quarter+'쿼터';
+}
+
+/* 게임 루프 */
+let last=performance.now();
+
+function loop(now){
+ requestAnimationFrame(loop);
+ const dt=Math.min((now-last)/1000,.04);
+ last=now;
+
+ if(started){
+
+  gameTime=Math.max(0,gameTime-dt);
+
+  if(!inboundTeam)shotTime=Math.max(0,shotTime-dt);
+
+  if(shotCharging){
+   shotPower=Math.min(100,shotPower+dt*75);
+   document.querySelector('#gaugePower').style.width=shotPower+'%';
+  }
+
+  // 파란 팀 인바운드 선수 고정
+  if(inboundTeam==='blue'){
+   active.x=0;
+   active.z=13.8;
+   active.vx=active.vz=0;
+  }else{
+
+   // 사용자가 조작하는 선수
+   let dx=(keys.ArrowRight?1:0)-(keys.ArrowLeft?1:0);
+   let dz=(keys.ArrowDown?1:0)-(keys.ArrowUp?1:0);
+
+   const l=Math.hypot(dx,dz)||1;
+   dx/=l;dz/=l;
+
+   movePlayer(active,dx,dz,dt);
+  }
+
+  // 파란 팀 동료 움직임
+  for(const p of blue){
+
+   if(p!==active){
+
+    let targetX,targetZ;
+
+    if(ball.rebound){
+     targetX=ball.pos.x;
+     targetZ=ball.pos.z;
+    }else{
+     targetX=p.index===1?-2.6:2.6;
+     targetZ=ball.owner===p?5:Math.min(10,active.z+1.5);
+    }
+
+    const dx=targetX-p.x;
+    const dz=targetZ-p.z;
+    const d=Math.hypot(dx,dz);
+
+    if(d>.8){
+     const speed=ball.rebound?4.8:2;
+
+     p.vx=dx/d*speed;
+     p.vz=dz/d*speed;
+
+     p.x+=p.vx*dt;
+     p.z+=p.vz*dt;
+
+     clamp(p);
+    }else{
+     p.vx=0;p.vz=0;
+    }
+   }
+  }
+
+  // 공을 가진 파란 선수로 조작권 유지
+  if(ball.owner&&ball.owner.team==='blue'&&!inboundTeam){
+   active=ball.owner;
+  }
+
+  // 빨간 팀 인바운드 자동 패스
+  if(inboundTeam==='red'){
+   inboundTimer-=dt;
+   if(inboundTimer<=0)redInboundPass();
+  }
+
+  aiUpdate(dt);
+  updateBall(dt);
+
+  if(ball.owner===active)shotTime=24;
+
+  // 쿼터 종료
+  if(gameTime<=0){
+   if(quarter<4){
+    quarter++;
+    gameTime=120;
+    shotTime=24;
+    startInbound('blue');
+    show(quarter+'쿼터 시작');
+   }else{
+    started=false;
+    show('경기 종료');
+   }
+  }
+ }
+
+ for(const p of all)p.update(dt);
+
+ ballMesh.position.copy(ball.pos);
+
+ camera.position.x+=(active.x*.18-camera.position.x)*dt*2;
+ camera.lookAt(active.x*.12,0,0);
+
+ renderer.render(scene,camera);
+ updateHUD();
+}
+requestAnimationFrame(loop);
+
+/* 키보드 */
+window.addEventListener('keydown',e=>{
+
+ if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space','Tab'].includes(e.code)){
+  e.preventDefault();
+ }
+
+ keys[e.key]=true;
+ keys[e.code]=true;
+
+ if(e.repeat)return;
+
+ if(e.key.toLowerCase()==='s'){
+
+  if(inboundTeam==='blue'){
+   inboundPass();
+  }else if(ball.owner&&ball.owner.team==='blue'){
+   passBall();
+  }else if(ball.owner&&ball.owner.team==='red'){
+   switchPlayer();
+  }
+ }
+
+ if(e.key.toLowerCase()==='d'&&!shotCharging){
+
+  if(
+   ball.owner===active&&
+   active.team==='blue'&&
+   ball.flight<=0&&
+   !inboundTeam
+  ){
+
+   shotCharging=true;
+   shotPower=0;
+   shotDistance=Math.hypot(active.x,active.z+12.1);
+
+   document.querySelector('#shotGauge').style.display='block';
+   document.querySelector('#gaugePower').style.width='0%';
+
+   const greenWidth=Math.max(6,25-shotDistance);
+   const green=document.querySelector('#gaugeGreen');
+
+   green.style.width=greenWidth+'%';
+   green.style.left=(50-greenWidth/2)+'%';
+  }
+ }
+
+ if(e.code==='Space')steal();
+ if(e.key.toLowerCase()==='a')block();
+ if(e.key==='Tab')switchPlayer();
+});
+
+/* D를 떼면 슛 */
+window.addEventListener('keyup',e=>{
+
+ keys[e.key]=false;
+ keys[e.code]=false;
+
+ if(e.key.toLowerCase()==='d'&&shotCharging){
+
+  shotCharging=false;
+  document.querySelector('#shotGauge').style.display='none';
+
+  if(shotPower>0.1)shoot();
+ }
+});
+
+/* 시작 */
+document.querySelector('#play').onclick=()=>{
+ document.querySelector('#start').style.display='none';
+ started=true;
+ setOwner(blue[0]);
+ show('TIP OFF!');
+};
+
+/* 크기 변경 */
+window.addEventListener('resize',()=>{
+ camera.aspect=innerWidth/innerHeight;
+ camera.updateProjectionMatrix();
+ renderer.setSize(innerWidth,innerHeight);
+});
+</script>
+</body>
+</html>
